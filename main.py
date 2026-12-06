@@ -16,12 +16,15 @@ Usage:
 
 The gate the entry must pass: /output/entry.txt is UTF-8 text of 1 to 240
 characters, not only white space. ``--verify`` checks exactly that, plus
-that the text is a single sentence on one line.
+that the text is a single sentence on one line, that the file has no
+trailing newline, that its bytes are valid UTF-8, and that its content
+matches the built-in entry sentence byte for byte.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
@@ -59,6 +62,12 @@ def validate(text: str) -> list[str]:
         problems.append("entry spans more than one line")
     if text != text.strip():
         problems.append("entry has leading or trailing white space")
+    # No control characters: the entry is plain printable prose.
+    if any(ord(ch) < 32 for ch in text):
+        problems.append("entry contains control characters")
+    # No accidental double spaces from string concatenation.
+    if "  " in text:
+        problems.append("entry contains a double space")
     # One sentence: it must end on a full stop, and no earlier full stop
     # may close a sentence (". " mid-text would mean a second sentence).
     stripped = text.strip()
@@ -93,7 +102,8 @@ def verify(output_dir: Path) -> int:
         print(f"FAIL: {path} does not exist", file=sys.stderr)
         return 1
     try:
-        text = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         print(f"FAIL: {path} is not valid UTF-8 ({exc})", file=sys.stderr)
         return 1
@@ -102,7 +112,21 @@ def verify(output_dir: Path) -> int:
         for problem in problems:
             print(f"FAIL: {problem}", file=sys.stderr)
         return 1
+    # The file must be exactly the sentence, with no trailing newline.
+    if raw.endswith(b"\n"):
+        print(f"FAIL: {path} ends with a trailing newline", file=sys.stderr)
+        return 1
+    if text != ENTRY:
+        print(
+            "FAIL: file content differs from the built-in entry sentence",
+            file=sys.stderr,
+        )
+        return 1
+    digest = hashlib.sha256(raw).hexdigest()
     print(f"OK: {path} holds one sentence, {len(text)} characters")
+    print(f"OK: file is {len(raw)} bytes UTF-8, no trailing newline")
+    print(f"OK: sha256 {digest}")
+    print("OK: file content matches the built-in entry sentence exactly")
     print(text)
     return 0
 
